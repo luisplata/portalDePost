@@ -83,7 +83,13 @@ jobs:
           BUMP: ${{ github.event.inputs.bump }}
         run: |
           set -euo pipefail
-          git fetch --tags --force origin
+          git fetch origin main --tags --force
+          AHEAD=$(git rev-list --count origin/main..HEAD)
+          if [ "$AHEAD" -eq 0 ]; then
+            echo "ERROR: develop no tiene commits nuevos respecto de main; no hay nada para liberar"
+            exit 1
+          fi
+          echo "commits a liberar: $AHEAD"
           LAST=$(git tag -l 'v*' --sort=-v:refname | head -n1)
           echo "ultimo tag: ${LAST:-ninguno}"
           if [ -z "$LAST" ]; then

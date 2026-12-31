@@ -61,6 +61,8 @@ gh workflow run Release --ref develop -f bump=patch
 
 La version se calcula desde el ultimo tag `v*` (semver): con `v1.0.0`, `patch` da
 `v1.0.1`, `minor` da `v1.1.0` y `major` da `v2.0.0`. Si el tag ya existe, falla.
+Tiene que haber commits en `develop` que no esten en `main` (si no, no hay nada que
+liberar y el job `open-pr` falla con un mensaje explicito).
 
 Jobs:
 
