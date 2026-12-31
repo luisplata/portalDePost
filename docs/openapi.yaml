@@ -1,0 +1,737 @@
+openapi: 3.0.3
+info:
+  title: portalDePost API
+  version: 1.0.0
+  description: |
+    Contrato de la API pública de portalDePost que consume el front Next.js
+    (`OnlysfreePage_AI`).
+
+    Cubre solo los endpoints que el front consume o que forman parte del
+    contrato público. Las rutas HTML (`/api/infiniteScroll*`), las gráficas
+    internas (`/api/grafica`, `/api/TazaDeConvercion`, `/api/VisitsVsClicks`)
+    y el admin (`/admin/*`) quedan fuera de este contrato.
+
+    El contrato detallado de publicidad vive en `docs/publicidad-api.md`.
+  contact:
+    name: portalDePost
+servers:
+  - url: http://localhost/api
+    description: Stack local (docker-compose)
+  - url: https://test.onlysfree.com/api
+    description: QA
+  - url: https://admin.onlysfree.com/api
+    description: Producción
+security: []
+tags:
+  - name: Catalog
+    description: Listados y homepage
+  - name: Search
+    description: Búsqueda y filtros por tag
+  - name: PPV
+    description: Streams / PPV
+  - name: Model
+    description: Detalle de producto y redirects de hotlink
+  - name: Ads
+    description: Publicidad (placements e impresiones)
+  - name: Legacy
+    description: Rutas heredadas que se mantienen por compatibilidad
+
+paths:
+  /home:
+    get:
+      tags: [Catalog]
+      operationId: getHome
+      summary: Datos del homepage
+      responses:
+        '200':
+          description: Homepage completo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HomeResponse'
+
+  /banners:
+    get:
+      tags: [Catalog]
+      operationId: getBanners
+      summary: Últimos productos para banners (máximo 6)
+      responses:
+        '200':
+          description: Lista de productos
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Producto'
+
+  /hot:
+    get:
+      tags: [Catalog]
+      operationId: getHot
+      summary: Top productos por ratio de clicks
+      responses:
+        '200':
+          description: Hasta 3 productos con contadores
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RankedProducto'
+
+  /popular:
+    get:
+      tags: [Catalog]
+      operationId: getPopular
+      summary: Top productos por visitas
+      responses:
+        '200':
+          description: Hasta 3 productos con contadores
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RankedProducto'
+
+  /packs:
+    get:
+      tags: [Catalog]
+      operationId: getPacks
+      summary: Packs paginados (10 por página)
+      parameters:
+        - $ref: '#/components/parameters/Page'
+      responses:
+        '200':
+          description: Página de packs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedProductos'
+
+  /tags:
+    get:
+      tags: [Catalog]
+      operationId: getTags
+      summary: Tags únicos de productos y streams
+      description: |
+        El backend devuelve un objeto JSON (no un array) porque
+        `array_unique` conserva las claves originales. El front lo consume
+        con `Object.entries()`.
+      responses:
+        '200':
+          description: Mapa de tags
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TagsMap'
+
+  /search:
+    get:
+      tags: [Search]
+      operationId: search
+      summary: Busca productos y streams por nombre o tags
+      parameters:
+        - name: query
+          in: query
+          required: false
+          description: Texto a buscar (case-insensitive)
+          schema:
+            type: string
+            default: ''
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/ProductosPage'
+        - $ref: '#/components/parameters/StreamsPage'
+      responses:
+        '200':
+          description: Resultados paginados de productos y streams
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchResponse'
+
+  /tag/search:
+    get:
+      tags: [Search]
+      operationId: searchByTag
+      summary: Busca productos y streams por tag
+      parameters:
+        - name: tag
+          in: query
+          required: false
+          description: Tag a buscar (case-insensitive)
+          schema:
+            type: string
+            default: ''
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/ProductosPage'
+        - $ref: '#/components/parameters/StreamsPage'
+      responses:
+        '200':
+          description: Resultados paginados de productos y streams
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchResponse'
+
+  /ppv:
+    get:
+      tags: [PPV]
+      operationId: getPpvList
+      summary: Streams publicados paginados (12 por página)
+      parameters:
+        - $ref: '#/components/parameters/Page'
+      responses:
+        '200':
+          description: Página de streams
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedStreams'
+
+  /ppv/{id}:
+    get:
+      tags: [PPV]
+      operationId: getPpvById
+      summary: Detalle de un stream (registra una visita)
+      parameters:
+        - $ref: '#/components/parameters/StreamId'
+      responses:
+        '200':
+          description: Stream solicitado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StreamItem'
+        '404':
+          description: Stream inexistente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageError'
+
+  /model/{id}:
+    get:
+      tags: [Model]
+      operationId: getModelById
+      summary: Detalle de un producto (registra visita y click de analítica)
+      parameters:
+        - $ref: '#/components/parameters/ProductoId'
+      responses:
+        '200':
+          description: Producto solicitado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Producto'
+        '404':
+          description: Producto inexistente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageError'
+
+  /model/redirect/id/{id}:
+    get:
+      tags: [Model]
+      operationId: redirectModelById
+      summary: Devuelve el hotlink del producto y registra el click
+      parameters:
+        - $ref: '#/components/parameters/ProductoId'
+      responses:
+        '200':
+          description: URL de destino del hotlink
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RedirectResponse'
+        '404':
+          description: Producto inexistente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageError'
+
+  /model/redirect/name/{name}:
+    get:
+      tags: [Model]
+      operationId: redirectModelByName
+      summary: Devuelve el hotlink del producto por nombre y registra el click
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: URL de destino del hotlink
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RedirectResponse'
+        '404':
+          description: Producto inexistente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageError'
+
+  /placements/{key}:
+    get:
+      tags: [Ads]
+      operationId: getPlacement
+      summary: Creatividades activas de un slot de publicidad
+      description: |
+        Solo lectura, sin autenticación. Devuelve las creatividades ya
+        recortadas a `max_items` y ordenadas por prioridad; el front no debe
+        reordenarlas ni filtrarlas. Si el placement está inactivo responde
+        200 con `creatives: []`.
+      parameters:
+        - name: key
+          in: path
+          required: true
+          description: Clave del placement (por ejemplo `home_sidebar`)
+          schema:
+            type: string
+            example: home_sidebar
+      responses:
+        '200':
+          description: Slot con sus creatividades
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdSlotResponse'
+        '404':
+          description: Placement inexistente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: placement_not_found
+
+  /ads/impression:
+    post:
+      tags: [Ads]
+      operationId: recordAdImpression
+      summary: Beacon de impresión de un anuncio
+      description: |
+        Registra una impresión deduplicada por día. Responde 204 aunque la
+        creatividad no exista, no sea servible o ya esté deduplicada.
+
+        Reglas anti-abuso (middleware `ad.origin` + throttle `ads-tracking`):
+        - Requiere `Origin` o `Referer` de un host permitido (host de la API o
+          `config('ads.allowed_origins')`). Sin ninguno → 403.
+        - Requiere `User-Agent` no vacío y que no matchee el regex de bots → 403.
+        - Límite por IP según `config('ads.tracking_rate_limit')` (120/min por defecto) → 429.
+        - Método distinto de POST → 405.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdImpressionRequest'
+      responses:
+        '204':
+          description: Aceptada (registrada o ignorada en silencio)
+        '403':
+          description: Origen o User-Agent rechazado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: forbidden
+        '405':
+          description: Método no permitido
+        '422':
+          description: Payload inválido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: invalid_payload
+        '429':
+          description: Rate limit excedido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageError'
+
+  /registrarVisita/{id}:
+    get:
+      tags: [Legacy]
+      operationId: registerStreamVisit
+      summary: Registra una visita a un stream (legacy)
+      deprecated: true
+      parameters:
+        - $ref: '#/components/parameters/StreamId'
+      responses:
+        '200':
+          description: Visita registrada (respuesta sin cuerpo)
+        '404':
+          description: Stream inexistente
+
+  /publicity/image/{key}:
+    get:
+      tags: [Legacy]
+      operationId: getLegacyPublicityImage
+      summary: Redirige a la imagen de una publicidad legacy
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '302':
+          description: Redirección a la URL de la imagen
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri
+        '404':
+          description: Publicidad inexistente o sin imagen
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Publicity not found
+
+components:
+  parameters:
+    Page:
+      name: page
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PerPage:
+      name: per_page
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        default: 10
+    ProductosPage:
+      name: productos_page
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    StreamsPage:
+      name: streams_page
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    ProductoId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+    StreamId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+
+    MessageError:
+      type: object
+      properties:
+        message:
+          type: string
+
+    RedirectResponse:
+      type: object
+      required: [redirect_to]
+      properties:
+        redirect_to:
+          type: string
+          nullable: true
+
+    TagsMap:
+      type: object
+      description: |
+        Mapa `{"<indice>": "<tag>"}`. El índice no es estable ni significativo;
+        el front usa solo los valores.
+      additionalProperties:
+        type: string
+
+    Producto:
+      type: object
+      description: |
+        Producto/pack serializado por Eloquent. `publication_date`,
+        `categorias_id`, `estado`, `created_at` y `updated_at` están ocultos
+        por `$hidden`. Los campos numéricos de MySQL llegan como enteros y
+        `published` como tinyint (`0` o `1`), no como booleano JSON.
+      required: [id, nombre, imagen, NombreLink, hotLink, isVideo, tags, published]
+      properties:
+        id:
+          type: integer
+        nombre:
+          type: string
+        imagen:
+          type: string
+          nullable: true
+        published:
+          type: integer
+          enum: [0, 1]
+        NombreLink:
+          type: string
+          nullable: true
+        hotLink:
+          type: string
+          nullable: true
+        isVideo:
+          type: string
+          description: '`"0"` o `"1"`'
+          enum: ['0', '1', '']
+        url_video:
+          type: string
+          nullable: true
+        tags:
+          type: string
+          description: Tags separados por `-`
+
+    RankedProducto:
+      allOf:
+        - $ref: '#/components/schemas/Producto'
+        - type: object
+          required: [visita, idoAlPack, producto_id]
+          properties:
+            visita:
+              type: integer
+            idoAlPack:
+              type: integer
+            producto_id:
+              type: integer
+              description: Igual a `id`
+
+    StreamItem:
+      type: object
+      required: [id, nombre, imagen, url, tags]
+      properties:
+        id:
+          type: integer
+        nombre:
+          type: string
+          nullable: true
+        imagen:
+          type: string
+          nullable: true
+        url:
+          type: string
+          nullable: true
+        tags:
+          type: string
+        estado:
+          type: integer
+        publication_date:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    PaginationLinks:
+      type: array
+      items:
+        type: object
+        properties:
+          url:
+            type: string
+            nullable: true
+          label:
+            type: string
+          active:
+            type: boolean
+
+    PaginationMeta:
+      type: object
+      required: [current_page, data, last_page, per_page, total]
+      properties:
+        current_page:
+          type: integer
+        data:
+          type: array
+          items: {}
+        first_page_url:
+          type: string
+        from:
+          type: integer
+          nullable: true
+        last_page:
+          type: integer
+        last_page_url:
+          type: string
+        links:
+          $ref: '#/components/schemas/PaginationLinks'
+        next_page_url:
+          type: string
+          nullable: true
+        path:
+          type: string
+        per_page:
+          description: |
+            Entero por defecto (10); si el cliente manda `per_page` como query
+            string, Laravel lo devuelve con el mismo tipo string.
+          oneOf:
+            - type: integer
+            - type: string
+              pattern: '^[0-9]+$'
+        prev_page_url:
+          type: string
+          nullable: true
+        to:
+          type: integer
+          nullable: true
+        total:
+          type: integer
+
+    PaginatedProductos:
+      allOf:
+        - $ref: '#/components/schemas/PaginationMeta'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Producto'
+
+    PaginatedStreams:
+      allOf:
+        - $ref: '#/components/schemas/PaginationMeta'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/StreamItem'
+
+    HomeResponse:
+      type: object
+      required: [banners, hot, popular, packs, other]
+      properties:
+        banners:
+          type: array
+          items:
+            $ref: '#/components/schemas/Producto'
+        hot:
+          type: array
+          items:
+            $ref: '#/components/schemas/RankedProducto'
+        popular:
+          type: array
+          items:
+            $ref: '#/components/schemas/RankedProducto'
+        packs:
+          $ref: '#/components/schemas/PaginatedProductos'
+        other:
+          $ref: '#/components/schemas/TagsMap'
+
+    SearchResponse:
+      type: object
+      required: [productos, streams]
+      properties:
+        productos:
+          $ref: '#/components/schemas/PaginatedProductos'
+        streams:
+          $ref: '#/components/schemas/PaginatedStreams'
+
+    AdPlacement:
+      type: object
+      required: [key, name, max_items]
+      properties:
+        key:
+          type: string
+        name:
+          type: string
+        max_items:
+          type: integer
+
+    AdCreative:
+      type: object
+      required: [campaign_key, name, image_url, target_url, click_url]
+      properties:
+        campaign_key:
+          type: string
+        name:
+          type: string
+        image_url:
+          type: string
+        alt_text:
+          type: string
+          nullable: true
+        headline:
+          type: string
+          nullable: true
+        body:
+          type: string
+          nullable: true
+        cta_label:
+          type: string
+          nullable: true
+        target_url:
+          type: string
+        click_url:
+          type: string
+          description: URL absoluta que registra el click y redirige al destino
+
+    AdSlotResponse:
+      type: object
+      required: [placement, creatives]
+      properties:
+        placement:
+          $ref: '#/components/schemas/AdPlacement'
+        creatives:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdCreative'
+
+    AdImpressionRequest:
+      type: object
+      required: [creative, placement]
+      properties:
+        creative:
+          type: string
+          maxLength: 255
+          description: "`campaign_key` del creative"
+        placement:
+          type: string
+          maxLength: 255
+          description: Clave del placement
+        uuid:
+          type: string
+          maxLength: 255
+          nullable: true
+          description: Identidad estable del visitante para deduplicar por día
