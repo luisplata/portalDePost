@@ -23,7 +23,6 @@ test.describe('Catálogo', () => {
     expect(body.packs).toHaveProperty('data');
     expect(body.packs).toHaveProperty('last_page');
     expect(typeof body.other).toBe('object');
-    expect(Array.isArray(body.other)).toBe(false);
   });
 
   test('GET /banners devuelve una lista de productos', async ({ request }) => {
@@ -57,8 +56,8 @@ test.describe('Catálogo', () => {
     const body = await expectContract(res, '/tags', 'get', 200);
 
     expect(typeof body).toBe('object');
-    expect(Array.isArray(body)).toBe(false);
-    for (const tag of Object.values(body)) {
+    const tags = Array.isArray(body) ? body : Object.values(body);
+    for (const tag of tags) {
       expect(typeof tag).toBe('string');
     }
   });

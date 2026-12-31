@@ -475,12 +475,18 @@ components:
           nullable: true
 
     TagsMap:
-      type: object
       description: |
-        Mapa `{"<indice>": "<tag>"}`. El índice no es estable ni significativo;
-        el front usa solo los valores.
-      additionalProperties:
-        type: string
+        Mapa `{"<indice>": "<tag>"}` cuando hay tags (PHP `array_unique`
+        conserva claves no secuenciales y JSON lo serializa como objeto). Sin
+        tags, PHP serializa `[]` (array vacío). El front consume ambos con
+        `Object.entries()`.
+      oneOf:
+        - type: object
+          additionalProperties:
+            type: string
+        - type: array
+          items:
+            type: string
 
     Producto:
       type: object
