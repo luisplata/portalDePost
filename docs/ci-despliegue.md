@@ -110,9 +110,10 @@ asi que siempre ejecuta la version del repo que se esta desplegando.
 7. `migrate --force`.
 8. `config:cache`, `route:cache`, `view:cache`.
 9. `php artisan up` y **healthcheck** de `/`, `/login`, `/api/home`, `/api/packs`. Ademas verifica
-   que la config efectiva tenga `analytics.enabled = true` y que `POST /api/ads/impression` con
+   que la config efectiva tenga `analytics.enabled = true`, que el canal de log configurado
+   (`LOG_CHANNEL=daily`) exista en `config/logging.php` y que `POST /api/ads/impression` con
    `Origin` de `onlysfree.com` y `www.onlysfree.com` devuelva `422` (origen aceptado; el payload
-   invalido no escribe). Un `403` o un flag apagado cuentan como falla.
+   invalido no escribe). Un `403`, un flag apagado o un canal de log inexistente cuentan como falla.
 10. Si el healthcheck falla: vuelve al commit anterior, limpia caches y sale con error.
 
 ## Secrets
