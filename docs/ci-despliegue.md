@@ -100,7 +100,7 @@ asi que siempre ejecuta la version del repo que se esta desplegando.
 
 1. `flock` por entorno: nunca dos deploys en paralelo.
 2. **Backup de la base** con `mysqldump` gzip. Si el backup falla, aborta antes de tocar codigo.
-   Retiene los 5 ultimos.
+   Genera un unico `db_<base>_latest.sql.gz` por entorno y pisa el anterior (sin historico).
 3. `php artisan down`.
 4. `git checkout --force <sha>`, preservando `public/.htaccess` (handler de PHP de cPanel).
 5. `composer install --no-dev --optimize-autoloader` (reintenta con

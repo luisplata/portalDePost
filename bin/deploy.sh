@@ -95,17 +95,19 @@ fi
 # --- backup de la base antes de cualquier cambio ---
 getval() { grep -m1 "^$1=" .env | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//"; }
 DBH=$(getval DB_HOST); DBN=$(getval DB_DATABASE); DBU=$(getval DB_USERNAME); DBP=$(getval DB_PASSWORD)
-STAMP=$(date +%Y%m%d_%H%M%S)
-DUMP="$BACKUP_DIR/db_${DBN}_${STAMP}.sql.gz"
+DUMP="$BACKUP_DIR/db_${DBN}_latest.sql.gz"
+TMP_DUMP="${DUMP}.tmp"
 log "backup de la base $DBN"
-if mysqldump -h"$DBH" -u"$DBU" -p"$DBP" --single-transaction --quick --skip-lock-tables "$DBN" 2>/dev/null | gzip > "$DUMP"; then
+if mysqldump -h"$DBH" -u"$DBU" -p"$DBP" --single-transaction --quick --skip-lock-tables "$DBN" 2>/dev/null | gzip > "$TMP_DUMP"; then
+  mv -f "$TMP_DUMP" "$DUMP"
+  # Un solo backup por entorno: no se guarda historico.
+  find "$BACKUP_DIR" -maxdepth 1 -type f -name 'db_*.sql.gz' ! -name "$(basename "$DUMP")" -delete
   log "backup ok: $(basename "$DUMP") ($(du -h "$DUMP" | cut -f1))"
 else
   echo "ERROR: fallo el backup de la base; se aborta antes de tocar codigo"
-  rm -f "$DUMP"
+  rm -f "$TMP_DUMP"
   exit 1
 fi
-ls -1t "$BACKUP_DIR"/db_*.sql.gz 2>/dev/null | tail -n +6 | xargs -r rm -f
 
 # pase lo que pase, el sitio no queda en mantenimiento
 trap 'cd "$APP" 2>/dev/null && php artisan up >/dev/null 2>&1 || true' EXIT
