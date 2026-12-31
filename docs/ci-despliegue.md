@@ -1,6 +1,6 @@
 # CI y despliegue
 
-Pipeline en GitHub Actions. Tres workflows, una composite action y un script.
+Pipeline en GitHub Actions. Cuatro workflows, una composite action y un script.
 
 ## Workflows
 
@@ -8,11 +8,12 @@ Pipeline en GitHub Actions. Tres workflows, una composite action y un script.
 |---|---|---|
 | `CI` | PR a `main`/`develop`, push a `main`, **manual**, o invocado por Deploy/Release | 439 tests contra MySQL 5.7 en contenedor |
 | `Deploy` | push a `develop`, push de tag `v*`, **manual** | tests + deploy a QA o a PDN |
-| `Release` | **manual** sobre `develop` (input `bump`) | tests + deploy QA → PR `develop`→`main` → aprobación `production` → merge + tag `vX.Y.Z` + deploy PDN |
+| `Release` | **manual** sobre `develop` (input `bump`) | tests + deploy QA → crea PR `develop`→`main` titulado `release: vX.Y.Z`. Termina ahí, sin esperar aprobaciones |
+| `Publish` | PR `release: v*` mergeado en `main` | aprobación `production` → tag `vX.Y.Z` sobre el merge commit → deploy PDN |
 
 El deploy nunca corre si los tests fallan: el job de deploy depende del de tests.
 La lógica SSH de deploy vive en la composite action `.github/actions/deploy-env`,
-compartida por `Deploy` y `Release`.
+compartida por `Deploy`, `Release` y `Publish`.
 
 ## Disparo manual
 
@@ -43,8 +44,8 @@ gh run watch            # sigue el ultimo run
 
 ```
 feature/* --PR--> develop --push--> tests + Deploy QA
-develop  --Release (bump)--> tests + Deploy QA -> PR develop->main
-PR + environment production aprobados --> merge + tag vX.Y.Z + Deploy PDN
+develop  --Release (bump)--> tests + Deploy QA -> PR develop->main (release: vX.Y.Z)
+PR revisado y mergeado en main --> Publish: aprobacion production -> tag vX.Y.Z + Deploy PDN
 ```
 
 Alternativa manual (fallback): mergear `develop` a `main` con un PR y pushear un tag
@@ -52,8 +53,8 @@ Alternativa manual (fallback): mergear `develop` a `main` con un PR y pushear un
 
 ## Release (patch / minor / major)
 
-Desde la UI: **Actions → Release → Run workflow**, rama **`develop`**, y elegís
-`bump` (`patch`, `minor` o `major`). Por CLI:
+Prepara el release pero **no publica**. Desde la UI: **Actions → Release → Run workflow**,
+rama **`develop`**, y elegís `bump` (`patch`, `minor` o `major`). Por CLI:
 
 ```bash
 gh workflow run Release --ref develop -f bump=patch
@@ -71,17 +72,26 @@ Jobs:
 3. `qa`: despliega el commit testeado en QA con su healthcheck. Si falla, **no se crea el PR**.
 4. `open-pr`: calcula la version y crea (o reutiliza) el PR `develop`→`main` con título
    `release: vX.Y.Z`.
-5. `publish` (`environment: production`): queda esperando aprobación humana. Al aprobarse
-   mergea el PR, crea el tag anotado `vX.Y.Z` sobre el merge commit, lo pushea y despliega
-   PDN con `deploy.sh`, con healthcheck final.
+
+El run termina al crear el PR. El PR se revisa y mergea cuando se quiera, sin dejar un
+run colgado esperando aprobaciones.
+
+## Publish
+
+Se dispara solo cuando se mergea en `main` un PR con título `release: vX.Y.Z` (mismo
+repo). El job usa `environment: production`: queda esperando aprobación humana. Al
+aprobarse, valida que el merge commit esté en `main` y que el tag no exista (si ya existe
+sobre el mismo commit, continúa), crea el tag anotado `vX.Y.Z` sobre el merge commit, lo
+pushea y despliega PDN con `deploy.sh`, con healthcheck final.
 
 Nota: los eventos generados con `GITHUB_TOKEN` (merge, push de tag) **no disparan otros
-workflows**. Por eso `publish` hace el deploy a PDN en el mismo run en vez de esperar a
+workflows**. Por eso `Publish` hace el deploy a PDN en el mismo run en vez de esperar a
 `Deploy` por el push del tag. El tag queda igual en el repo para trazabilidad y `Deploy`
 sigue funcionando cuando el tag se pushea a mano.
 
-`release.yml` tiene que existir en `main` (rama por defecto) para aparecer en la UI de
-Actions; el dispatch siempre se hace sobre `develop`.
+`release.yml` y `publish.yml` tienen que existir en `main` (rama por defecto) para
+aparecer en la UI / para que el evento `pull_request` los dispare; el dispatch de
+`Release` siempre se hace sobre `develop`.
 
 ## Que hace bin/deploy.sh
 
@@ -121,7 +131,7 @@ borrar esa linea y regenerar el secret.
 ## Environments
 
 `production` tiene **required reviewers**: tanto el job `pdn` de `Deploy` como el job
-`publish` de `Release` quedan esperando aprobacion humana en la UI de GitHub.
+`publish` de `Publish` quedan esperando aprobacion humana en la UI de GitHub.
 
 ## Limitaciones conocidas
 
