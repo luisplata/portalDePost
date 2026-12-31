@@ -9,7 +9,9 @@ on:
   workflow_call:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # Incluye el workflow que invoca: el CI de Deploy/Release no debe cancelar
+  # los tests de otro workflow sobre la misma rama.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
