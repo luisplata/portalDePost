@@ -40,8 +40,8 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.0'
-          extensions: mbstring, fileinfo, pdo_mysql, tokenizer, dom, libxml, json, openssl, curl, bcmath
-          coverage: none
+          extensions: mbstring, fileinfo, pdo_mysql, tokenizer, dom, libxml, simplexml, json, openssl, curl, bcmath
+          coverage: pcov
 
       - name: Cache de Composer
         uses: actions/cache@v4
@@ -65,4 +65,120 @@ jobs:
         env:
           DB_HOST: 127.0.0.1
           DB_PORT: '3306'
-        run: vendor/bin/phpunit --colors=never
+        run: |
+          mkdir -p build/coverage
+          vendor/bin/phpunit --colors=never
+
+      - name: Verificar umbral de cobertura
+        env:
+          COVERAGE_MIN: '85'
+        run: php bin/verify-coverage.php build/coverage/clover.xml
+
+      - name: Publicar reporte de cobertura
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: build/coverage
+          retention-days: 7
+
+  api-tests:
+    name: Contrato API (Playwright)
+    runs-on: ubuntu-latest
+
+    services:
+      db:
+        image: mysql:5.7.22
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: laravel_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h127.0.0.1 -uroot -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: PHP 8.0
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.0'
+          extensions: mbstring, fileinfo, pdo_mysql, tokenizer, dom, libxml, json, openssl, curl, bcmath
+          coverage: none
+
+      - name: Cache de Composer
+        uses: actions/cache@v4
+        with:
+          path: ~/.composer/cache
+          key: composer-${{ hashFiles('composer.lock') }}
+          restore-keys: composer-
+
+      - name: Instalar dependencias
+        run: composer install --prefer-dist --no-interaction --no-progress
+
+      - name: Preparar entorno
+        run: |
+          cp .env.example .env
+          php artisan key:generate --force
+
+      - name: Migrar base de tests
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: '3306'
+          DB_DATABASE: laravel_test
+          DB_USERNAME: root
+          DB_PASSWORD: root
+        run: php artisan migrate --force
+
+      - name: Levantar la API
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: '3306'
+          DB_DATABASE: laravel_test
+          DB_USERNAME: root
+          DB_PASSWORD: root
+          APP_ENV: testing
+        run: |
+          php artisan serve --host=127.0.0.1 --port=8000 > /tmp/laravel.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8000/api/home > /dev/null; then
+              echo "API lista en el intento $i"
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/laravel.log
+          exit 1
+
+      - name: Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: api-tests/package-lock.json
+
+      - name: Instalar dependencias de api-tests
+        working-directory: api-tests
+        run: npm ci
+
+      - name: Typecheck de api-tests
+        working-directory: api-tests
+        run: npm run typecheck
+
+      - name: Pruebas de contrato
+        working-directory: api-tests
+        env:
+          API_BASE_URL: http://127.0.0.1:8000/api
+        run: npx playwright test --reporter=list
+
+      - name: Guardar reporte si falla
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-api-tests-report
+          path: api-tests/playwright-report
+          retention-days: 7
