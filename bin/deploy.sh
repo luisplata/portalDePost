@@ -169,6 +169,13 @@ ANALYTICS_FLAG=$(php -r 'require "vendor/autoload.php"; $app = require "bootstra
 printf '   %-24s %s\n' "analytics.enabled" "$ANALYTICS_FLAG"
 [ "$ANALYTICS_FLAG" = "1" ] || FAIL=1
 
+# El canal de log configurado (LOG_CHANNEL=daily) tiene que existir. Si no,
+# Laravel usa el logger de emergencia, escribe en laravel.log sin rotar y
+# termina llenando el disco.
+LOG_CHANNEL_FLAG=$(php -r 'require "vendor/autoload.php"; $app = require "bootstrap/app.php"; $app->make(\Illuminate\Contracts\Console\Kernel::class)->bootstrap(); $name = config("logging.default"); $channel = config("logging.channels.".$name); echo (is_array($channel) && ! empty($channel["driver"])) ? "1" : "0";' 2>/dev/null || echo 0)
+printf '   %-24s %s\n' "logging.channel" "$LOG_CHANNEL_FLAG"
+[ "$LOG_CHANNEL_FLAG" = "1" ] || FAIL=1
+
 # Beacon de publicidad: con Origin del front y payload invalido tiene que
 # responder 422 (el origen pasa el middleware y el controlador valida). 403
 # significa que allowed_origins no llego a la config: el beacon real se
