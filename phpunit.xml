@@ -17,11 +17,24 @@
             <directory suffix="Test.php">./tests/Unit</directory>
         </testsuite>
     </testsuites>
-    <filter>
-        <whitelist processUncoveredFilesFromWhitelist="true">
+    <coverage processUncoveredFiles="true">
+        <include>
             <directory suffix=".php">./app</directory>
-        </whitelist>
-    </filter>
+        </include>
+        <exclude>
+            <!-- Dead code no ruteado / scaffolding: ver docs/cobertura-tests-backend.md -->
+            <directory suffix=".php">./app/Http/Controllers/Auth</directory>
+            <file>./app/Http/Controllers/Api/AuthApiController.php</file>
+            <file>./app/Http/Controllers/Api/PublicityApiController.php</file>
+            <file>./app/Http/Controllers/PublicityController.php</file>
+            <file>./app/Http/Controllers/AutoController.php</file>
+            <file>./app/Http/Controllers/ConfigPublicityController.php</file>
+        </exclude>
+        <report>
+            <clover outputFile="build/coverage/clover.xml"/>
+            <text outputFile="build/coverage/coverage.txt" showUncoveredFiles="false"/>
+        </report>
+    </coverage>
     <php>
         <env name="APP_ENV" value="testing"/>
         <env name="CACHE_DRIVER" value="array"/>
