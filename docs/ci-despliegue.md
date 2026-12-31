@@ -1,6 +1,6 @@
 # CI y despliegue
 
-Pipeline en GitHub Actions. Cuatro workflows, una composite action y un script.
+Pipeline en GitHub Actions. Cinco workflows, una composite action y dos scripts.
 
 ## Workflows
 
@@ -10,6 +10,7 @@ Pipeline en GitHub Actions. Cuatro workflows, una composite action y un script.
 | `Deploy` | push a `develop`, push de tag `v*`, **manual** | tests + deploy a QA o a PDN |
 | `Release` | **manual** sobre `develop` (input `bump`) | tests + deploy QA → crea PR `develop`→`main` titulado `release: vX.Y.Z`. Termina ahí, sin esperar aprobaciones |
 | `Publish` | PR `release: v*` mergeado en `main` | aprobación `production` → tag `vX.Y.Z` sobre el merge commit → deploy PDN |
+| `Cleanup` | **schedule** domingos 06:00 UTC (01:00 Bogotá) o **manual** | limpia caches, logs viejos, backups históricos y tablas de tracking anónimo en QA y PDN |
 
 El deploy nunca corre si los tests fallan: el job de deploy depende del de tests.
 La lógica SSH de deploy vive en la composite action `.github/actions/deploy-env`,
@@ -92,6 +93,33 @@ sigue funcionando cuando el tag se pushea a mano.
 `release.yml` y `publish.yml` tienen que existir en `main` (rama por defecto) para
 aparecer en la UI / para que el evento `pull_request` los dispare; el dispatch de
 `Release` siempre se hace sobre `develop`.
+
+## Cleanup semanal
+
+Corre en el servidor con `bin/cleanup.sh`, streameado por SSH igual que el deploy.
+Limpia lo que se acumuló hasta llenar el disco (ver incidente de logs/backups):
+
+- Cachés de npm y Composer (se regeneran solos).
+- Archivos de `tmp/analog`, `awstats` y `webalizer` con más de 14 días, y sesiones
+  `sess_*` con más de 7 días.
+- `deploy_backups/`: deja solo el `*_latest.sql.gz` de cada entorno; saca cualquier
+  backup con timestamp viejo. `qa_backup/` mantiene los 7 diarios de su script y
+  `pdn_backup/` descarta dumps de más de 30 días.
+- Logs `laravel-*.log` de más de 30 días y `legado-*.log.gz` de más de 90. Si
+  aparece un `laravel.log` sin rotar de más de 10 MB, lo elimina (salvaguarda contra
+  el logger de emergencia).
+- Vacía `anonymous_users` y `activities_anonymous_users` (tablas de tracking que
+  escribe `TrackAnonymousUser` y que ningún código lee).
+- Refresca la caché de uso de MySQL de cPanel creando y borrando una base temporal
+  vacía, para que el panel muestre el tamaño real.
+- Si después de limpiar quedan menos de 200 MB libres de cuota, el job falla para
+  que GitHub notifique.
+
+Se puede correr a mano con:
+
+```bash
+gh workflow run Cleanup
+```
 
 ## Que hace bin/deploy.sh
 
