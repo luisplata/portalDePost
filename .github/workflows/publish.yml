@@ -1,0 +1,95 @@
+name: Publish
+
+# Publica un release ya mergeado en main:
+#   al mergearse un PR con titulo "release: vX.Y.Z" -> espera aprobacion del
+#   environment production -> crea el tag vX.Y.Z sobre el merge commit y
+#   despliega PDN.
+# Esta separado de Release para que el run de preparacion (QA + PR) termine
+# sin quedar colgado esperando aprobaciones.
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Tag y deploy PDN
+    if: |
+      github.event.pull_request.merged == true &&
+      startsWith(github.event.pull_request.title, 'release: v') &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Validar version y merge commit
+        id: tag
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          set -euo pipefail
+          VERSION=$(printf '%s' "$TITLE" | sed -E 's/^release: //')
+          if ! [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "ERROR: titulo de PR invalido para release: $TITLE"
+            exit 1
+          fi
+          if ! [[ "$MERGE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "ERROR: merge_commit_sha invalido: $MERGE_SHA"
+            exit 1
+          fi
+          git fetch origin main --tags --force
+          if ! git merge-base --is-ancestor "$MERGE_SHA" origin/main; then
+            echo "ERROR: $MERGE_SHA no esta en main"
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/$VERSION" >/dev/null; then
+            EXISTING=$(git rev-list -n1 "$VERSION")
+            if [ "$EXISTING" != "$MERGE_SHA" ]; then
+              echo "ERROR: el tag $VERSION ya existe en $EXISTING (esperado $MERGE_SHA)"
+              exit 1
+            fi
+            echo "tag $VERSION ya existe sobre el merge commit; se continua con el deploy"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "merge_sha=$MERGE_SHA" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION merge_sha=$MERGE_SHA"
+
+      - name: Crear y pushear tag
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+          MERGE_SHA: ${{ steps.tag.outputs.merge_sha }}
+        run: |
+          set -euo pipefail
+          if ! git rev-parse -q --verify "refs/tags/$VERSION" >/dev/null; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$VERSION" "$MERGE_SHA" -m "Release $VERSION"
+            git push origin "refs/tags/$VERSION"
+            echo "tag $VERSION creado sobre $MERGE_SHA"
+          fi
+
+      - name: Desplegar PDN
+        uses: ./.github/actions/deploy-env
+        with:
+          environment: pdn
+          ref: ${{ steps.tag.outputs.version }}
+          ssh_host: ${{ secrets.SSH_HOST }}
+          ssh_port: ${{ secrets.SSH_PORT }}
+          ssh_user: ${{ secrets.SSH_USER }}
+          ssh_key: ${{ secrets.DEPLOY_KEY }}
+          ssh_known_hosts: ${{ secrets.SSH_KNOWN_HOSTS }}

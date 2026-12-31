@@ -1,11 +1,10 @@
 name: Release
 
-# Flujo de release:
-#   tests -> deploy QA (healthcheck) -> PR develop -> main
-#   -> aprobacion del environment production -> merge, tag y deploy PDN.
-#
-# Se dispara SIEMPRE sobre develop: el guard lo exige. El input `bump` decide
-# la proxima version a partir del ultimo tag v* (patch, minor o major).
+# Prepara un release:
+#   tests -> deploy QA (healthcheck) -> PR develop -> main con titulo
+#   "release: vX.Y.Z".
+# Termina al crear el PR: no espera aprobaciones. La publicacion (tag y deploy
+# PDN) la hace el workflow Publish cuando ese PR se mergea en main.
 
 on:
   workflow_dispatch:
@@ -68,9 +67,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-      pr: ${{ steps.pr.outputs.pr }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -119,7 +115,6 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Crear o reutilizar PR develop -> main
-        id: pr
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
@@ -131,7 +126,7 @@ jobs:
 
           QA desplegado y verificado en este run: ${RUN_URL}
 
-          Al aprobar el environment production se mergea este PR en main, se crea el tag ${VERSION} y se despliega PDN."
+          Al mergear este PR se dispara Publish: tag ${VERSION} y deploy a PDN (con aprobacion de production)."
           PR=$(gh pr list --base main --head develop --state open --json number --jq '.[0].number // empty')
           if [ -n "$PR" ]; then
             echo "PR existente: #$PR"
@@ -143,75 +138,3 @@ jobs:
             PR="${PR_URL##*/}"
           fi
           echo "PR: #$PR"
-          echo "pr=$PR" >> "$GITHUB_OUTPUT"
-
-  publish:
-    name: Merge, tag y deploy PDN
-    needs: open-pr
-    runs-on: ubuntu-latest
-    environment: production
-    permissions:
-      contents: write
-      pull-requests: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: develop
-          fetch-depth: 0
-
-      - name: Mergear PR
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ needs.open-pr.outputs.pr }}
-        run: |
-          set -euo pipefail
-          STATE=$(gh pr view "$PR" --json state --jq '.state')
-          echo "PR #$PR estado: $STATE"
-          if [ "$STATE" = "OPEN" ]; then
-            gh pr merge "$PR" --merge
-          elif [ "$STATE" != "MERGED" ]; then
-            echo "ERROR: el PR #$PR esta $STATE, no se puede publicar"
-            exit 1
-          fi
-
-      - name: Crear y pushear tag
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ needs.open-pr.outputs.pr }}
-          VERSION: ${{ needs.open-pr.outputs.version }}
-        run: |
-          set -euo pipefail
-          MERGED=""
-          for _ in $(seq 1 20); do
-            git fetch origin main --tags --force
-            MERGED=$(gh pr view "$PR" --json mergeCommit --jq '.mergeCommit.oid // empty')
-            if [ -n "$MERGED" ] && git merge-base --is-ancestor "$MERGED" origin/main; then
-              break
-            fi
-            MERGED=""
-            sleep 3
-          done
-          if [ -z "$MERGED" ]; then
-            echo "ERROR: no se encontro el merge commit del PR #$PR en main"
-            exit 1
-          fi
-          if git rev-parse -q --verify "refs/tags/$VERSION" >/dev/null; then
-            echo "ERROR: el tag $VERSION ya existe"
-            exit 1
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$VERSION" "$MERGED" -m "Release $VERSION"
-          git push origin "refs/tags/$VERSION"
-          echo "tag $VERSION creado sobre $MERGED"
-
-      - name: Desplegar PDN
-        uses: ./.github/actions/deploy-env
-        with:
-          environment: pdn
-          ref: ${{ needs.open-pr.outputs.version }}
-          ssh_host: ${{ secrets.SSH_HOST }}
-          ssh_port: ${{ secrets.SSH_PORT }}
-          ssh_user: ${{ secrets.SSH_USER }}
-          ssh_key: ${{ secrets.DEPLOY_KEY }}
-          ssh_known_hosts: ${{ secrets.SSH_KNOWN_HOSTS }}
