@@ -98,6 +98,9 @@ Si el rango cae antes de `identities_from`, el UV va `null` con warning `uv_unav
 
 La lectura del panel no se apaga con el flag: muestra lo ya capturado.
 
+En QA y PDN, `bin/deploy.sh` fuerza `ANALYTICS_ENABLED=true` en `.env` y verifica
+despues de `config:cache` que `config('analytics.enabled')` sea `true`; si no, hace rollback.
+
 ---
 
 ## 4. Comandos

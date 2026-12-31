@@ -58,10 +58,14 @@ asi que siempre ejecuta la version del repo que se esta desplegando.
 4. `git checkout --force <sha>`, preservando `public/.htaccess` (handler de PHP de cPanel).
 5. `composer install --no-dev --optimize-autoloader` (reintenta con
    `--ignore-platform-req=ext-fileinfo` si el CLI no tiene la extension).
-6. Ajusta `APP_URL`, `LOG_CHANNEL=daily`, `LOG_LEVEL` (qa: warning, pdn: error).
+6. Ajusta `APP_URL`, `LOG_CHANNEL=daily`, `LOG_LEVEL` (qa: warning, pdn: error) y fuerza
+   `ANALYTICS_ENABLED=true`.
 7. `migrate --force`.
 8. `config:cache`, `route:cache`, `view:cache`.
-9. `php artisan up` y **healthcheck** de `/`, `/login`, `/api/home`, `/api/packs`.
+9. `php artisan up` y **healthcheck** de `/`, `/login`, `/api/home`, `/api/packs`. Ademas verifica
+   que la config efectiva tenga `analytics.enabled = true` y que `POST /api/ads/impression` con
+   `Origin` de `onlysfree.com` y `www.onlysfree.com` devuelva `422` (origen aceptado; el payload
+   invalido no escribe). Un `403` o un flag apagado cuentan como falla.
 10. Si el healthcheck falla: vuelve al commit anterior, limpia caches y sale con error.
 
 ## Secrets
