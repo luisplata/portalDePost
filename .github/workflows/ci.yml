@@ -40,7 +40,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.0'
-          extensions: mbstring, fileinfo, pdo_mysql, tokenizer, dom, libxml, json, openssl, curl, bcmath
+          extensions: mbstring, fileinfo, pdo_mysql, tokenizer, dom, libxml, simplexml, json, openssl, curl, bcmath
           coverage: pcov
 
       - name: Cache de Composer
@@ -146,6 +146,7 @@ jobs:
           php artisan serve --host=127.0.0.1 --port=8000 > /tmp/laravel.log 2>&1 &
           for i in $(seq 1 30); do
             if curl -sf http://127.0.0.1:8000/api/home > /dev/null; then
+              echo "API lista en el intento $i"
               exit 0
             fi
             sleep 2
