@@ -41,7 +41,7 @@ jobs:
         with:
           php-version: '8.0'
           extensions: mbstring, fileinfo, pdo_mysql, tokenizer, dom, libxml, json, openssl, curl, bcmath
-          coverage: none
+          coverage: pcov
 
       - name: Cache de Composer
         uses: actions/cache@v4
@@ -65,7 +65,22 @@ jobs:
         env:
           DB_HOST: 127.0.0.1
           DB_PORT: '3306'
-        run: vendor/bin/phpunit --colors=never
+        run: |
+          mkdir -p build/coverage
+          vendor/bin/phpunit --colors=never
+
+      - name: Verificar umbral de cobertura
+        env:
+          COVERAGE_MIN: '85'
+        run: php bin/verify-coverage.php build/coverage/clover.xml
+
+      - name: Publicar reporte de cobertura
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: build/coverage
+          retention-days: 7
 
   api-tests:
     name: Contrato API (Playwright)
