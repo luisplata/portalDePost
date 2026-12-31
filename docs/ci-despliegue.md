@@ -1,15 +1,18 @@
 # CI y despliegue
 
-Pipeline en GitHub Actions. Dos workflows y un script.
+Pipeline en GitHub Actions. Tres workflows, una composite action y un script.
 
 ## Workflows
 
 | Workflow | Se dispara con | Qué hace |
 |---|---|---|
-| `CI` | PR a `main`/`develop`, push a `main`, **manual**, o invocado por Deploy | 439 tests contra MySQL 5.7 en contenedor |
+| `CI` | PR a `main`/`develop`, push a `main`, **manual**, o invocado por Deploy/Release | 439 tests contra MySQL 5.7 en contenedor |
 | `Deploy` | push a `develop`, push de tag `v*`, **manual** | tests + deploy a QA o a PDN |
+| `Release` | **manual** sobre `develop` (input `bump`) | tests + deploy QA → PR `develop`→`main` → aprobación `production` → merge + tag `vX.Y.Z` + deploy PDN |
 
 El deploy nunca corre si los tests fallan: el job de deploy depende del de tests.
+La lógica SSH de deploy vive en la composite action `.github/actions/deploy-env`,
+compartida por `Deploy` y `Release`.
 
 ## Disparo manual
 
@@ -40,11 +43,43 @@ gh run watch            # sigue el ultimo run
 
 ```
 feature/* --PR--> develop --push--> tests + Deploy QA
-develop  --PR--> main  --tag vX.Y.Z--> tests + Deploy PDN (aprobacion manual)
+develop  --Release (bump)--> tests + Deploy QA -> PR develop->main
+PR + environment production aprobados --> merge + tag vX.Y.Z + Deploy PDN
 ```
 
-El tag **no se crea solo**: se corta a mano sobre `main` cuando la version esta lista.
-Un tag es la decision de liberar a produccion; el pipeline solo ejecuta.
+Alternativa manual (fallback): mergear `develop` a `main` con un PR y pushear un tag
+`vX.Y.Z` sobre `main`, que dispara `Deploy` con tests + deploy PDN.
+
+## Release (patch / minor / major)
+
+Desde la UI: **Actions → Release → Run workflow**, rama **`develop`**, y elegís
+`bump` (`patch`, `minor` o `major`). Por CLI:
+
+```bash
+gh workflow run Release --ref develop -f bump=patch
+```
+
+La version se calcula desde el ultimo tag `v*` (semver): con `v1.0.0`, `patch` da
+`v1.0.1`, `minor` da `v1.1.0` y `major` da `v2.0.0`. Si el tag ya existe, falla.
+
+Jobs:
+
+1. `guard`: exige que el run sea sobre `develop`.
+2. `tests`: llama a `ci.yml`.
+3. `qa`: despliega el commit testeado en QA con su healthcheck. Si falla, **no se crea el PR**.
+4. `open-pr`: calcula la version y crea (o reutiliza) el PR `develop`→`main` con título
+   `release: vX.Y.Z`.
+5. `publish` (`environment: production`): queda esperando aprobación humana. Al aprobarse
+   mergea el PR, crea el tag anotado `vX.Y.Z` sobre el merge commit, lo pushea y despliega
+   PDN con `deploy.sh`, con healthcheck final.
+
+Nota: los eventos generados con `GITHUB_TOKEN` (merge, push de tag) **no disparan otros
+workflows**. Por eso `publish` hace el deploy a PDN en el mismo run en vez de esperar a
+`Deploy` por el push del tag. El tag queda igual en el repo para trazabilidad y `Deploy`
+sigue funcionando cuando el tag se pushea a mano.
+
+`release.yml` tiene que existir en `main` (rama por defecto) para aparecer en la UI de
+Actions; el dispatch siempre se hace sobre `develop`.
 
 ## Que hace bin/deploy.sh
 
@@ -58,10 +93,14 @@ asi que siempre ejecuta la version del repo que se esta desplegando.
 4. `git checkout --force <sha>`, preservando `public/.htaccess` (handler de PHP de cPanel).
 5. `composer install --no-dev --optimize-autoloader` (reintenta con
    `--ignore-platform-req=ext-fileinfo` si el CLI no tiene la extension).
-6. Ajusta `APP_URL`, `LOG_CHANNEL=daily`, `LOG_LEVEL` (qa: warning, pdn: error).
+6. Ajusta `APP_URL`, `LOG_CHANNEL=daily`, `LOG_LEVEL` (qa: warning, pdn: error) y fuerza
+   `ANALYTICS_ENABLED=true`.
 7. `migrate --force`.
 8. `config:cache`, `route:cache`, `view:cache`.
-9. `php artisan up` y **healthcheck** de `/`, `/login`, `/api/home`, `/api/packs`.
+9. `php artisan up` y **healthcheck** de `/`, `/login`, `/api/home`, `/api/packs`. Ademas verifica
+   que la config efectiva tenga `analytics.enabled = true` y que `POST /api/ads/impression` con
+   `Origin` de `onlysfree.com` y `www.onlysfree.com` devuelva `422` (origen aceptado; el payload
+   invalido no escribe). Un `403` o un flag apagado cuentan como falla.
 10. Si el healthcheck falla: vuelve al commit anterior, limpia caches y sale con error.
 
 ## Secrets
@@ -79,8 +118,8 @@ borrar esa linea y regenerar el secret.
 
 ## Environments
 
-`production` tiene **required reviewers**: el deploy a PDN queda esperando aprobacion
-humana en la UI de GitHub.
+`production` tiene **required reviewers**: tanto el job `pdn` de `Deploy` como el job
+`publish` de `Release` quedan esperando aprobacion humana en la UI de GitHub.
 
 ## Limitaciones conocidas
 

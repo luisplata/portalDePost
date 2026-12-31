@@ -245,5 +245,6 @@ Borra clicks con más de `retention_days` y no toca `ad_stats_daily`. Está agen
 ## 7. Notas de despliegue
 
 - Orden: `php artisan migrate --force` → código. **No actives `config:cache` ni `route:cache`**: hoy rompen el sitio por `env()` en vistas legacy y closures en rutas (deuda aparte).
+- El deploy verifica que `POST /api/ads/impression` con `Origin: https://onlysfree.com` y `https://www.onlysfree.com` y payload invalido responda `422` (origen aceptado, sin escribir); si queda `403`, hace rollback.
 - Los pares `S1a-2`+`S1b-2` y `S2b`+`S2c` se deployan juntos: los links `/ads/*` necesitan el redirect, y el admin necesita el index.
 - El producto falso actual queda en el catálogo hasta pasarlo a `estado=0`; `/content/{slug}` lo seguirá sirviendo por un bug preexistente, fuera de este cambio.

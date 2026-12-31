@@ -35,29 +35,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Preparar SSH
-        run: |
-          mkdir -p ~/.ssh
-          printf '%s\n' "${{ secrets.DEPLOY_KEY }}" > ~/.ssh/id_deploy
-          chmod 600 ~/.ssh/id_deploy
-          printf '%s\n' "${{ secrets.SSH_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
-          chmod 644 ~/.ssh/known_hosts
-
-      - name: Desplegar
-        env:
-          SSH_HOST: ${{ secrets.SSH_HOST }}
-          SSH_PORT: ${{ secrets.SSH_PORT }}
-          SSH_USER: ${{ secrets.SSH_USER }}
-          TARGET_REF: ${{ github.event.inputs.ref || github.sha }}
-        run: |
-          # El script se toma de la ref que se despliega, no de la rama donde
-          # corre el workflow: un dispatch manual corre desde main y necesita
-          # el deploy.sh del codigo que va al servidor.
-          git fetch --depth=1 origin "$TARGET_REF"
-          SCRIPT=$(git show FETCH_HEAD:bin/deploy.sh)
-          printf '%s\n' "$SCRIPT" | ssh -i ~/.ssh/id_deploy -p "$SSH_PORT" \
-            -o BatchMode=yes -o StrictHostKeyChecking=yes \
-            "$SSH_USER@$SSH_HOST" "bash -s -- qa $TARGET_REF"
+      - name: Desplegar QA
+        uses: ./.github/actions/deploy-env
+        with:
+          environment: qa
+          ref: ${{ github.event.inputs.ref || github.sha }}
+          ssh_host: ${{ secrets.SSH_HOST }}
+          ssh_port: ${{ secrets.SSH_PORT }}
+          ssh_user: ${{ secrets.SSH_USER }}
+          ssh_key: ${{ secrets.DEPLOY_KEY }}
+          ssh_known_hosts: ${{ secrets.SSH_KNOWN_HOSTS }}
 
   pdn:
     name: Deploy PDN
@@ -71,23 +58,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Preparar SSH
-        run: |
-          mkdir -p ~/.ssh
-          printf '%s\n' "${{ secrets.DEPLOY_KEY }}" > ~/.ssh/id_deploy
-          chmod 600 ~/.ssh/id_deploy
-          printf '%s\n' "${{ secrets.SSH_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
-          chmod 644 ~/.ssh/known_hosts
-
-      - name: Desplegar
-        env:
-          SSH_HOST: ${{ secrets.SSH_HOST }}
-          SSH_PORT: ${{ secrets.SSH_PORT }}
-          SSH_USER: ${{ secrets.SSH_USER }}
-          TARGET_REF: ${{ github.event.inputs.ref || github.ref_name }}
-        run: |
-          git fetch --depth=1 origin "$TARGET_REF"
-          SCRIPT=$(git show FETCH_HEAD:bin/deploy.sh)
-          printf '%s\n' "$SCRIPT" | ssh -i ~/.ssh/id_deploy -p "$SSH_PORT" \
-            -o BatchMode=yes -o StrictHostKeyChecking=yes \
-            "$SSH_USER@$SSH_HOST" "bash -s -- pdn $TARGET_REF"
+      - name: Desplegar PDN
+        uses: ./.github/actions/deploy-env
+        with:
+          environment: pdn
+          ref: ${{ github.event.inputs.ref || github.ref_name }}
+          ssh_host: ${{ secrets.SSH_HOST }}
+          ssh_port: ${{ secrets.SSH_PORT }}
+          ssh_user: ${{ secrets.SSH_USER }}
+          ssh_key: ${{ secrets.DEPLOY_KEY }}
+          ssh_known_hosts: ${{ secrets.SSH_KNOWN_HOSTS }}

@@ -1,0 +1,61 @@
+name: Deploy environment
+description: >
+  Despliega una ref (rama, tag o commit) en QA o PDN por SSH, streameando
+  bin/deploy.sh desde la ref objetivo. No asume nada del branch que corre:
+  todo se resuelve contra la ref que se pasa como input.
+
+inputs:
+  environment:
+    description: Entorno destino (qa o pdn)
+    required: true
+  ref:
+    description: Rama, tag o commit a desplegar
+    required: true
+  ssh_host:
+    description: Host SSH del servidor
+    required: true
+  ssh_port:
+    description: Puerto SSH del servidor
+    required: true
+  ssh_user:
+    description: Usuario SSH del servidor
+    required: true
+  ssh_key:
+    description: Clave privada SSH
+    required: true
+  ssh_known_hosts:
+    description: known_hosts del servidor
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Preparar SSH
+      shell: bash
+      env:
+        SSH_KEY: ${{ inputs.ssh_key }}
+        SSH_KNOWN_HOSTS: ${{ inputs.ssh_known_hosts }}
+      run: |
+        mkdir -p ~/.ssh
+        printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
+        chmod 600 ~/.ssh/id_deploy
+        printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+        chmod 644 ~/.ssh/known_hosts
+
+    - name: Desplegar
+      shell: bash
+      env:
+        SSH_HOST: ${{ inputs.ssh_host }}
+        SSH_PORT: ${{ inputs.ssh_port }}
+        SSH_USER: ${{ inputs.ssh_user }}
+        DEPLOY_ENV: ${{ inputs.environment }}
+        TARGET_REF: ${{ inputs.ref }}
+      run: |
+        # El script se toma de la ref que se despliega, no de la rama donde
+        # corre el workflow: un dispatch manual corre desde main y necesita
+        # el deploy.sh del codigo que va al servidor.
+        git fetch --depth=1 origin "$TARGET_REF"
+        SCRIPT=$(git show FETCH_HEAD:bin/deploy.sh)
+        printf '%s\n' "$SCRIPT" | ssh -i ~/.ssh/id_deploy -p "$SSH_PORT" \
+          -o BatchMode=yes -o StrictHostKeyChecking=yes \
+          "$SSH_USER@$SSH_HOST" "bash -s -- $DEPLOY_ENV $TARGET_REF"

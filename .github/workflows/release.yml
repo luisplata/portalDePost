@@ -1,0 +1,211 @@
+name: Release
+
+# Flujo de release:
+#   tests -> deploy QA (healthcheck) -> PR develop -> main
+#   -> aprobacion del environment production -> merge, tag y deploy PDN.
+#
+# Se dispara SIEMPRE sobre develop: el guard lo exige. El input `bump` decide
+# la proxima version a partir del ultimo tag v* (patch, minor o major).
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Tipo de incremento de version'
+        type: choice
+        options: [patch, minor, major]
+        required: true
+        default: patch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    name: Validar rama
+    runs-on: ubuntu-latest
+    steps:
+      - name: Solo develop
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$REF" != "refs/heads/develop" ]; then
+            echo "ERROR: Release se dispara desde develop (recibido: $REF)"
+            exit 1
+          fi
+
+  tests:
+    name: Suite de tests
+    needs: guard
+    uses: ./.github/workflows/ci.yml
+
+  qa:
+    name: Deploy QA
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Desplegar QA
+        uses: ./.github/actions/deploy-env
+        with:
+          environment: qa
+          ref: ${{ github.sha }}
+          ssh_host: ${{ secrets.SSH_HOST }}
+          ssh_port: ${{ secrets.SSH_PORT }}
+          ssh_user: ${{ secrets.SSH_USER }}
+          ssh_key: ${{ secrets.DEPLOY_KEY }}
+          ssh_known_hosts: ${{ secrets.SSH_KNOWN_HOSTS }}
+
+  open-pr:
+    name: Crear PR y version
+    needs: [tests, qa]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      pr: ${{ steps.pr.outputs.pr }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: develop
+          fetch-depth: 0
+
+      - name: Calcular proxima version
+        id: version
+        env:
+          BUMP: ${{ github.event.inputs.bump }}
+        run: |
+          set -euo pipefail
+          git fetch --tags --force origin
+          LAST=$(git tag -l 'v*' --sort=-v:refname | head -n1)
+          echo "ultimo tag: ${LAST:-ninguno}"
+          if [ -z "$LAST" ]; then
+            BASE="0.0.0"
+          else
+            BASE="${LAST#v}"
+          fi
+          if ! [[ "$BASE" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "ERROR: el ultimo tag no es semver: $LAST"
+            exit 1
+          fi
+          MAJOR="${BASH_REMATCH[1]}"
+          MINOR="${BASH_REMATCH[2]}"
+          PATCH="${BASH_REMATCH[3]}"
+          case "$BUMP" in
+            major) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
+            minor) MINOR=$((MINOR + 1)); PATCH=0 ;;
+            patch) PATCH=$((PATCH + 1)) ;;
+            *) echo "ERROR: bump invalido: $BUMP"; exit 1 ;;
+          esac
+          VERSION="v${MAJOR}.${MINOR}.${PATCH}"
+          if git rev-parse -q --verify "refs/tags/$VERSION" >/dev/null; then
+            echo "ERROR: el tag $VERSION ya existe"
+            exit 1
+          fi
+          echo "proxima version: $VERSION (base: ${LAST:-ninguno}, bump: $BUMP)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Crear o reutilizar PR develop -> main
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          BUMP: ${{ github.event.inputs.bump }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          BODY="Release ${VERSION} (bump: ${BUMP}).
+
+          QA desplegado y verificado en este run: ${RUN_URL}
+
+          Al aprobar el environment production se mergea este PR en main, se crea el tag ${VERSION} y se despliega PDN."
+          PR=$(gh pr list --base main --head develop --state open --json number --jq '.[0].number // empty')
+          if [ -n "$PR" ]; then
+            echo "PR existente: #$PR"
+            gh pr edit "$PR" --title "release: ${VERSION}" --body "$BODY" >/dev/null
+          else
+            PR_URL=$(gh pr create --base main --head develop \
+              --title "release: ${VERSION}" \
+              --body "$BODY")
+            PR="${PR_URL##*/}"
+          fi
+          echo "PR: #$PR"
+          echo "pr=$PR" >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: Merge, tag y deploy PDN
+    needs: open-pr
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: develop
+          fetch-depth: 0
+
+      - name: Mergear PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.open-pr.outputs.pr }}
+        run: |
+          set -euo pipefail
+          STATE=$(gh pr view "$PR" --json state --jq '.state')
+          echo "PR #$PR estado: $STATE"
+          if [ "$STATE" = "OPEN" ]; then
+            gh pr merge "$PR" --merge
+          elif [ "$STATE" != "MERGED" ]; then
+            echo "ERROR: el PR #$PR esta $STATE, no se puede publicar"
+            exit 1
+          fi
+
+      - name: Crear y pushear tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.open-pr.outputs.pr }}
+          VERSION: ${{ needs.open-pr.outputs.version }}
+        run: |
+          set -euo pipefail
+          MERGED=""
+          for _ in $(seq 1 20); do
+            git fetch origin main --tags --force
+            MERGED=$(gh pr view "$PR" --json mergeCommit --jq '.mergeCommit.oid // empty')
+            if [ -n "$MERGED" ] && git merge-base --is-ancestor "$MERGED" origin/main; then
+              break
+            fi
+            MERGED=""
+            sleep 3
+          done
+          if [ -z "$MERGED" ]; then
+            echo "ERROR: no se encontro el merge commit del PR #$PR en main"
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/$VERSION" >/dev/null; then
+            echo "ERROR: el tag $VERSION ya existe"
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$VERSION" "$MERGED" -m "Release $VERSION"
+          git push origin "refs/tags/$VERSION"
+          echo "tag $VERSION creado sobre $MERGED"
+
+      - name: Desplegar PDN
+        uses: ./.github/actions/deploy-env
+        with:
+          environment: pdn
+          ref: ${{ needs.open-pr.outputs.version }}
+          ssh_host: ${{ secrets.SSH_HOST }}
+          ssh_port: ${{ secrets.SSH_PORT }}
+          ssh_user: ${{ secrets.SSH_USER }}
+          ssh_key: ${{ secrets.DEPLOY_KEY }}
+          ssh_known_hosts: ${{ secrets.SSH_KNOWN_HOSTS }}
